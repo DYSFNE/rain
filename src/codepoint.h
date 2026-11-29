@@ -9,41 +9,19 @@
 #define RAIN_CODEPOINT_H
 
 
+#include "stream.h"
+
+
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
 
-/*
- * Buffer capacities and UTF-8 processing limits, in bytes.
- *
- * The output buffer must accommodate one complete formatted line.
- * The internal window must accommodate one complete UTF-8 sequence.
- */
+/* UTF-8 processing limits, in bytes. */
 enum {
-  CP_IN_BUF_SIZE = 128,
-  CP_OUT_BUF_SIZE = 128,
-  CP_WIN_BUF_SIZE = 128,
   CP_MAX_LINE = 40, /* includes the null terminator */
   CP_UTF8_MAX = 4,
 };
-
-
-/* Indicates whether additional input can be supplied. */
-typedef enum {
-  RAIN_EOF_OFF,
-  RAIN_EOF_ON
-} rain_eof;
-
-
-/* Processing statuses returned by the decoder. */
-typedef enum {
-  CP_ERROR,
-  CP_NEED_INPUT,
-  CP_NEED_OUTPUT,
-  CP_PROCEED,
-  CP_DONE
-} cp_process_status;
 
 
 /* Types of results produced by the code point decoder. */
@@ -51,22 +29,6 @@ typedef enum {
   CP_VALID,
   CP_INVALID
 } cp_result_type;
-
-
-/* Persistent state of the code point decoder. */
-typedef struct cp_state_s {
-  unsigned char window[CP_WIN_BUF_SIZE]; /* internal decoder buffer */
-  size_t pos_window;                     /* next unprocessed byte */
-  size_t avail_window;                   /* unprocessed window bytes */
-
-  size_t avail_in;                       /* unconsumed input bytes */
-  size_t avail_out;                      /* available output capacity */
-
-  unsigned char *pos_in;                 /* next unread input byte */
-  char *pos_out;                         /* next writable output byte */
-
-  uint64_t offset;                       /* input stream byte offset */
-} cp_state;
 
 
 /*
@@ -99,5 +61,6 @@ typedef struct {
  *                  error.
  */
 int codepoint(FILE *src, FILE *dest);
+
 
 #endif /* RAIN_CODEPOINT_H */
