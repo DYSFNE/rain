@@ -6,54 +6,22 @@
  *                 offsets. Invalid bytes are reported individually.
  */
 
+
 #include "codepoint.h"
+#include "stream.h"
 #include "utf8.h"
 
+
+#include <assert.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <string.h>
+
 
 /* INCLUDES FROM THE HEADER */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-
-
-/*
- *  @function:      cp_read_buf()
- *  @implementation:
- *                  Compacts unprocessed window bytes to the beginning
- *                  of the buffer before appending available input.
- *                  Preserves incomplete UTF-8 sequences across refills.
- */
-static void cp_read_buf(cp_state *state) {
-  size_t compact_end; /* end offset of compacted data*/
-  size_t win_space;   /* available capacity after compaction */
-  size_t copy_len;    /* number of input bytes to copy */
-
-  /* Move unprocessed bytes to the beginning of the window. */
-  memmove(state->window, state->window + state->pos_window,
-          state->avail_window);
-
-  state->pos_window = 0;
-
-  /* Calculate the available space after the retained bytes. */
-  compact_end = state->avail_window;
-  win_space = sizeof(state->window) - compact_end;
-
-  /* Limit the copy to the available input and window capacity. */
-  copy_len = (state->avail_in > win_space) ? win_space : state->avail_in;
-
-  /* Avoid passing a potentially null input pointer to memcpy. */
-  if (copy_len > 0) {
-    memcpy(state->window + compact_end, state->pos_in, copy_len);
-
-    /* Update the input and window positions after copying. */
-    state->avail_in -= copy_len;
-    state->pos_in += copy_len;
-    state->avail_window += copy_len;
-  }
-}
 
 
 /*
@@ -63,13 +31,14 @@ static void cp_read_buf(cp_state *state) {
  *                  formatting. Input consumption and output production
  *                  are committed together.
  */
-static void cp_commit(cp_state *state, size_t consumed, int produced) {
-  /* Commit input consumption. */
+void cp_commit(stream_state *state, size_t consumed, int produced) {
+  assert(consumed <= state->avail_window);
+  assert(produced <= state->avail_out);
+
   state->pos_window += consumed;
   state->avail_window -= consumed;
   state->offset += consumed;
 
-  /* Commit output production. */
   state->pos_out += produced;
   state->avail_out -= produced;
 }
@@ -134,62 +103,26 @@ static int cp_format(char *dest, size_t size, const cp_result *result) {
 
 
 /*
- *  @function:      cp_decoder_state()
- *  @implementation:
- *                  Uses four-byte lookahead to determine whether
- *                  processing can continue. At EOF, permits processing
- *                  with fewer bytes to handle incomplete sequences.
- */
-static cp_process_status cp_decoder_state(cp_state *state, rain_eof final) {
-  /* Enough buffered input and output space to process the next item. */
-  if (state->avail_window >= CP_UTF8_MAX && state->avail_out >= CP_MAX_LINE)
-    return CP_PROCEED;
-
-  /* No unprocessed input remains and EOF has been reached. */
-  if (state->avail_window == 0 && state->avail_in == 0 && final == RAIN_EOF_ON)
-    return CP_DONE;
-
-  /* Insufficient space for a complete formatted output line. */
-  if (state->avail_out < CP_MAX_LINE)
-    return CP_NEED_OUTPUT;
-
-  /* Refill the internal window with available input. */
-  if (state->avail_in > 0)
-    cp_read_buf(state);
-
-  if (state->avail_window >= CP_UTF8_MAX)
-    return CP_PROCEED;
-
-  /* Request more input if the window lacks sufficient lookahead. */
-  if (final == RAIN_EOF_OFF)
-    return CP_NEED_INPUT;
-
-  /* Process remaining bytes at EOF, including incomplete sequences. */
-  return CP_PROCEED;
-}
-
-
-/*
  *  @function:      cp_process()
  *  @implementation:
  *                  Repeatedly processes buffered input until additional
  *                  resources are required or decoding finishes. Invalid
  *                  UTF-8 sequences are reported one byte at a time.
  */
-static cp_process_status cp_process(cp_state *state, rain_eof final) {
+static stream_status cp_process(stream_state *state, rain_eof final) {
   for (;;) {
     /* Ensure the buffers are in a state that can process the next byte. */
-    cp_process_status curr_state = cp_decoder_state(state, final);
+    stream_status curr_state = stream_process_state(state, final);
 
     switch (curr_state) {
-    case CP_NEED_INPUT:
-      return CP_NEED_INPUT;
-    case CP_NEED_OUTPUT:
-      return CP_NEED_OUTPUT;
-    case CP_DONE:
-      return CP_DONE;
-    case CP_PROCEED: {
-      int written;
+    case STREAM_NEED_INPUT:
+      return STREAM_NEED_INPUT;
+    case STREAM_NEED_OUTPUT:
+      return STREAM_NEED_OUTPUT;
+    case STREAM_DONE:
+      return STREAM_DONE;
+    case STREAM_PROCEED: {
+      size_t written;
       /* Consume one byte when the UTF-8 sequence is invalid. */
       size_t consumed = 1;
       size_t length = utf8_lead_len(state->window[state->pos_window]);
@@ -205,7 +138,7 @@ static cp_process_status cp_process(cp_state *state, rain_eof final) {
         uint32_t cp;
 
         if (utf8_decode(state->window + state->pos_window, length, &cp) < 0)
-          return CP_ERROR;
+          return STREAM_ERROR;
 
         result = cp_make_valid(state->offset, cp, length);
         consumed = length;
@@ -217,14 +150,14 @@ static cp_process_status cp_process(cp_state *state, rain_eof final) {
 
       written = cp_format(state->pos_out, state->avail_out, &result);
 
-      if (written < 0 || (size_t)written >= state->avail_out)
-        return CP_ERROR;
+      if (written >= state->avail_out)
+        return STREAM_ERROR;
 
       cp_commit(state, consumed, written);
       break;
     }
     default:
-      return CP_ERROR;
+      return STREAM_ERROR;
     }
   }
 }
@@ -238,13 +171,16 @@ static cp_process_status cp_process(cp_state *state, rain_eof final) {
  *                  output when requested or when decoding completes.
  */
 int codepoint(FILE *src, FILE *dest) {
-  unsigned char in[CP_IN_BUF_SIZE];
-  char out[CP_OUT_BUF_SIZE];
+  unsigned char in[STREAM_IN_BUF_SIZE];
+  char out[STREAM_OUT_BUF_SIZE];
   rain_eof eof = RAIN_EOF_OFF;
-  cp_state state = {0};
+  stream_state state = {0};
 
   state.pos_out = out;
   state.avail_out = sizeof(out);
+
+  state.limits.in_min = CP_UTF8_MAX;
+  state.limits.out_min = CP_MAX_LINE;
 
   /* Supply new input only when the decoder request more data. */
   for (;;) {
@@ -261,9 +197,9 @@ int codepoint(FILE *src, FILE *dest) {
     for (;;) {
       int status = cp_process(&state, eof);
 
-      if (status == CP_NEED_INPUT) {
+      if (status == STREAM_NEED_INPUT) {
         break;
-      } else if (status == CP_NEED_OUTPUT) {
+      } else if (status == STREAM_NEED_OUTPUT) {
         /* Drain the output buffer before resuming processing. */
         size_t to_write = state.pos_out - out;
 
@@ -272,9 +208,9 @@ int codepoint(FILE *src, FILE *dest) {
 
         state.pos_out = out;
         state.avail_out = sizeof(out);
-      } else if (status == CP_ERROR) {
+      } else if (status == STREAM_ERROR) {
         return -1;
-      } else if (status == CP_DONE) {
+      } else if (status == STREAM_DONE) {
         /* Write any remaining formatted output before returning. */
         size_t to_write = state.pos_out - out;
 
