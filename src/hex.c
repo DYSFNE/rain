@@ -27,11 +27,11 @@ static const char hexdigits[] = "0123456789ABCDEF";
  *  @example:       @value = 0x1234 and @width = 2 writes "34";
  *                  @width = 6 writes "001234"
  */
-char *hex_write(char *dst, uint64_t value, int width) {
+char *hex_write(char *dest, uint64_t value, int width) {
   assert(width >= 1 && width <= 16);
 
   for (int shift = (width - 1) * 4; shift >= 0; shift -= 4) {
-    *dst++ = hexdigits[(value >> shift) & 0x0F];
+    *dest++ = hexdigits[(value >> shift) & 0x0F];
   }
-  return dst;
+  return dest;
 }
