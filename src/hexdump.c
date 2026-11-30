@@ -1,5 +1,5 @@
 /*
- *  @file:          hex_dump.c
+ *  @file:          hexdump.c
  *  @description:   Implements hexadecimal dumping of input streams.
  */
 
@@ -12,6 +12,13 @@
 #include <stdint.h>
 #include <stdio.h>
 
+
+/*
+ * Each line contains an offset, a colon, three characters per byte,
+ * an additional space at the beginning of each group, and a newline.
+ * No space is reserved for a null terminator.
+ */
+// TODO: Move to hd_internal.h
 enum {
   HD_BYTES_PER_LINE = 16,
   HD_GROUP_SIZE = 4,
@@ -29,23 +36,15 @@ _Static_assert(STREAM_OUT_BUF_SIZE >= HD_MAX_LINE,
 
 
 /*
- *  @function:      hd_format()
- *  @dest:          Destination output buffer.
- *  @src:           Input bytes to format.
- *  @count:         Number of input bytes.
- *  @offset:        Input stream byte offset.
- *  @return:        Number of output bytes written.
+ * Formats one line of hexadecimal output into dest, which must
+ * provide at least HD_MAX_LINE writable bytes. Count must be
+ * between 1 and HD_BYTES_PER_LINE, and the input and output
+ * regions must not overlap.
  *
- *  @precondition:
- *                  Count must be positive and must not exceed
- *                  HD_BYTES_PER_LINE. The destination must provide
- *                  at least HD_MAX_LINE bytes of writable capacity.
- *                  The input and output regions must not overlap.
+ * Only the least significant HD_OFFSET_WIDTH hexadecimal digits
+ * of offset are written.
  *
- *  @implementation:
- *                  Writes the stream offset followed by grouped
- *                  hexadecimal byte representations and a newline.
- *                  The output is not null-terminated.
+ * Returns the number of bytes written, without null termination.
  */
 static size_t hd_format(char *dest, const unsigned char *src, size_t count,
                         uint64_t offset) {
@@ -72,18 +71,9 @@ static size_t hd_format(char *dest, const unsigned char *src, size_t count,
 
 
 /*
- *  @function:      hd_process()
- *  @state:         Stream state to process.
- *  @final:         Indicates whether EOF has been reached.
- *  @return:        Resulting stream processing status.
- *
- *  @implementation:
- *                  Formats complete lines while sufficient input
- *                  and output capacity are available. A partial
- *                  final line is permitted at EOF.
- *
- *                  Input consumption and output production are
- *                  committed after each formatted line.
+ * Processes complete lines until more input or output space is
+ * required, or all input has been consumed. A partial line is
+ * permitted only at EOF.
  */
 static stream_status hd_process(stream_state *state, rain_eof final) {
   for (;;) {
@@ -130,6 +120,11 @@ int hexdump(FILE *src, FILE *dest) {
       .pos_out = out,
       .avail_out = sizeof(out)};
 
+
+  /*
+   * STREAM_NEED_INPUT guarantees that the external input buffer
+   * has been consumed. Unprocessed bytes are retained in the window.
+   */
   for (;;) {
     state.avail_in = fread(in, 1, sizeof(in), src);
 
