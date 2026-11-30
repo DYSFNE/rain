@@ -1,5 +1,5 @@
 /*
- *  @file:          hex_dump.h
+ *  @file:          hexdump.h
  *  @description:   Interface for hexadecimal dumping of input streams.
  */
 
