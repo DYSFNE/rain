@@ -99,18 +99,6 @@ static stream_status hd_process(stream_state *state, rain_eof final) {
 }
 
 
-/*
- *  @function:      hexdump()
- *  @src:           Input stream.
- *  @dest:          Output stream.
- *  @return:        Zero on success, -1 on failure.
- *
- *  @implementation:
- *                  Supplies input and output buffers to the stream
- *                  processor. Accumulated output is written when
- *                  additional output capacity is required or when
- *                  processing has completed.
- */
 int hexdump(FILE *src, FILE *dest) {
   unsigned char in[STREAM_IN_BUF_SIZE];
   char out[STREAM_OUT_BUF_SIZE];
