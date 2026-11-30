@@ -12,29 +12,15 @@
 
 
 /*
- *  @function:      hex_write()
- *  @description:   Writes an unsigned integer as a fixed-width
- *                  sequence of uppercase hexadecimal digits.
+ * Writes exactly width uppercase hexadecimal digits to dst, padding
+ * with leading zeros or discarding excess high-order digits.
  *
- *  @dst:           Destination buffer.
- *  @value:         Unsigned integer to format.
- *  @width:         Number of hexadecimal digits to write.
- *  @return:        Pointer to the position following the last
- *                  byte written.
+ * Width must be between 1 and 16, inclusive, and dst must provide
+ * at least width writable bytes. No null terminator is written.
  *
- *  @precondition:
- *                  Width must be between 1 and 16 inclusive.
- *                  The destination must provide at least width
- *                  bytes of writable capacity.
- *
- *  @postcondition:
- *                  Exactly width bytes are written. Values requiring
- *                  fewer digits are padded with leading zeros.
- *                  Values requiring more digits are truncated to
- *                  their least significant digits.
- *
- *                  The output is not null-terminated.
+ * Returns a pointer immediately following the last digit written.
  */
 extern char *hex_write(char *dst, uint64_t value, int width);
+
 
 #endif /* RAIN_HEX_H */
