@@ -1,7 +1,6 @@
 /*
  *  @file:          codepoint.h
- *  @description:   Public interface for printing Unicode code points and
- *                  reporting invalid UTF-8 input bytes.
+ *  @description:   Interface for inspecting UTF-8 input streams.
  */
 
 
@@ -17,14 +16,12 @@
 #include <stdio.h>
 
 
-/* UTF-8 processing limits, in bytes. */
 enum {
   CP_MAX_LINE = 40, /* includes the null terminator */
   CP_UTF8_MAX = 4,
 };
 
 
-/* Types of results produced by the code point decoder. */
 typedef enum {
   CP_VALID,
   CP_INVALID
@@ -32,33 +29,37 @@ typedef enum {
 
 
 /*
- * Result of processing one valid code point or invalid input byte.
+ * Represents either a decoded Unicode scalar value or a single
+ * invalid input byte. The offset identifies the first byte of
+ * the result relative to the beginning of the input stream.
  *
- * The type member determines which union member is active.
+ * For CP_VALID, length is the encoded sequence length (1-4 bytes).
+ * For CP_INVALID, length is always one.
  */
 typedef struct {
-  cp_result_type type;  /* selects the active union member */
-  uint64_t offset;      /* byte offset in the input stream */
-  size_t length;        /* number of input bytes represented */
+  cp_result_type type;
+  uint64_t offset;
+  size_t length;
 
   union {
-    uint32_t codepoint; /* decoded Unicode code point */
-    unsigned char byte; /* invalid input byte */
+    uint32_t codepoint; /* CP_VALID */
+    unsigned char byte; /* CP_INVALID */
   } value;
 } cp_result;
 
 
 /*
- *  @function:      codepoint()
- *  @description:   Reads input as UTF-8 and prints Unicode code points
- *                  with their byte offsets. Invalid bytes are reported
- *                  without terminating processing.
+ * Reads src as UTF-8 and writes each decoded code point with its
+ * byte offset to dest. Malformed input is reported one byte at
+ * a time without terminating processing.
  *
- *  @src:           Readable input stream.
- *  @dest:          Writable output stream.
+ * Offsets are relative to the initial input position. The input
+ * stream must be opened in binary mode on platforms that
+ * distinguish binary and text input.
  *
- *  @return:        0 on success, or -1 on a read, write, or processing
- *                  error.
+ * Returns 0 on success or -1 on a read, write, or processing
+ * error. Partial output may remain on failure. Neither stream
+ * is closed or explicitly flushed.
  */
 int codepoint(FILE *src, FILE *dest);
 
