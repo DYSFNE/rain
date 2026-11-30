@@ -1,8 +1,6 @@
 /*
  *  @file:          stream.h
- *  @description:   Defines the common interface for buffered stream
- *                  processing, including stream state, processing
- *                  limits, and input and output management.
+ *  @description:   Interface for buffered stream processing.
  */
 
 
@@ -14,12 +12,7 @@
 #include <stdint.h>
 
 
-/*
- *  Stream buffer capacities, expressed in bytes.
- *
- *  STREAM_MAX_LINE and STREAM_UTF8_MAX are retained for the
- *  codepoint implementation until its limits are generalized.
- */
+/* Buffer capacities, in bytes. */
 enum {
   STREAM_IN_BUF_SIZE = 128,
   STREAM_OUT_BUF_SIZE = 128,
@@ -27,28 +20,25 @@ enum {
 };
 
 
-/* Indicates whether the end of the input stream has been reached. */
 typedef enum {
   RAIN_EOF_OFF,
   RAIN_EOF_ON
 } rain_eof;
 
 
-/* Indicates the result of a stream processing operation. */
 typedef enum {
-  STREAM_ERROR,       /* processing failed */
-  STREAM_NEED_INPUT,  /* additional input is required */
-  STREAM_NEED_OUTPUT, /* additional output capacity is required */
-  STREAM_PROCEED,     /* processing may continue */
-  STREAM_DONE         /* all input has been processed */
+  STREAM_ERROR,
+  STREAM_NEED_INPUT,
+  STREAM_NEED_OUTPUT,
+  STREAM_PROCEED,
+  STREAM_DONE
 } stream_status;
 
 
 /*
- *  Minimum buffer requirements for a single processing operation.
- *
- *  Both limits must be positive and must not exceed the capacities
- *  of their corresponding buffers.
+ * Both limits must be positive. in_min must fit within the internal
+ * window; out_min must fit within a fresh output buffer and cover
+ * the largest output requirement of a single processing operation.
  */
 typedef struct stream_limits_s {
   size_t in_min;  /* minimum input lookahead */
@@ -57,132 +47,73 @@ typedef struct stream_limits_s {
 
 
 /*
- *  Maintains the state of a buffered stream processing operation.
+ * Pending input consists of the unprocessed window bytes followed
+ * by the unconsumed external input. The window permits processing
+ * units to span external input buffer boundaries.
  *
- *  Unprocessed input is retained in the internal window, allowing
- *  processing units to span external input buffer boundaries.
+ * The window must satisfy:
  *
- *  The stream offset identifies the next unprocessed input byte
- *  and advances only when input consumption is committed.
+ *   pos_window <= sizeof(window)
+ *   avail_window <= sizeof(window) - pos_window
  *
- *  @invariant:
- *                  pos_window <= sizeof(window)
- *                  avail_window <= sizeof(window) - pos_window
- *
- *                  pos_in identifies the next unread input byte
- *                  when avail_in is nonzero.
- *
- *                  pos_out identifies the next output position,
- *                  with avail_out bytes of writable capacity.
+ * The caller owns the external buffers and must keep their remaining
+ * regions valid for the corresponding availability counts. External
+ * input must not overlap the window.
  */
 typedef struct {
   stream_limits limits;
 
-  unsigned char window[STREAM_WIN_BUF_SIZE]; /* internal decoder buffer */
+  unsigned char window[STREAM_WIN_BUF_SIZE];
 
-  size_t pos_window;                         /* next unprocessed byte */
-  size_t avail_window;                       /* unprocessed window bytes */
-  size_t avail_in;                           /* unconsumed input bytes */
-  size_t avail_out;                          /* available output capacity */
+  size_t pos_window;     /* index of next unprocessed window byte */
+  size_t avail_window;   /* unprocessed window bytes */
+  size_t avail_in;       /* unconsumed external input bytes */
+  size_t avail_out;      /* remaining output capacity */
 
-  unsigned char *pos_in;                     /* next unread input byte */
-  char *pos_out;                             /* next writable output byte */
+  unsigned char *pos_in; /* next unread input byte */
+  char *pos_out;         /* next writable output byte */
 
-  uint64_t offset;                           /* input stream byte offset */
+  uint64_t offset;       /* cumulative committed input bytes, modulo 2^64 */
 } stream_state;
 
 
 /*
- *  @function:      stream_commit()
- *  @state:         Stream state to update.
- *  @consumed:      Number of window bytes consumed.
- *  @produced:      Number of output bytes produced.
- *  @return:        None.
+ * Advances the input and output cursors after successful processing.
+ * No bytes are copied; the caller must have already produced the output.
  *
- *  Commits input consumption and output production following a
- *  successful processing operation.
- *
- *  @precondition:
- *                  consumed <= state->avail_window
- *                  produced >= 0
- *                  produced <= state->avail_out
- *
- *                  The output pointer must be valid for the
- *                  corresponding advancement.
- *
- *  @postcondition:
- *                  The window position and stream offset are advanced
- *                  by consumed. The output position is advanced by
- *                  produced. The corresponding availability counts
- *                  are reduced accordingly.
+ * consumed must not exceed avail_window, nor produced exceed avail_out.
+ * pos_out must permit pointer advancement even when produced is zero.
  */
 void stream_commit(stream_state *state, size_t consumed, size_t produced);
 
 
 /*
- *  @function:      stream_refill()
- *  @state:         Stream state containing available input.
- *  @return:        None.
+ * Compacts retained window bytes and appends as much external input as
+ * capacity permits, preserving byte order. The offset and output state
+ * are unchanged. pos_in may be null when avail_in is zero.
  *
- *  Transfers available input into the internal window while
- *  preserving previously buffered, unprocessed bytes.
+ * On return:
  *
- *  @precondition:
- *                  The window must satisfy its state invariants.
- *                  Available external input must reference a valid
- *                  region that does not overlap the window.
- *
- *  @postcondition:
- *                  state->pos_window == 0
- *
- *                  state->avail_in == 0 ||
- *                  state->avail_window == sizeof(state->window)
- *
- *                  The order of unprocessed input is preserved.
- *                  The stream offset and output state are unchanged.
+ *   state->pos_window == 0
+ *   state->avail_in == 0 ||
+ *       state->avail_window == sizeof(state->window)
  */
 void stream_refill(stream_state *state);
 
 
 /*
- *  @function:      stream_process_state()
- *  @state:         Stream state to evaluate.
- *  @final:         Indicates whether EOF has been reached.
- *  @return:        STREAM_PROCEED if processing may continue.
- *                  STREAM_NEED_INPUT if additional input is required.
- *                  STREAM_NEED_OUTPUT if output capacity is insufficient.
- *                  STREAM_DONE if all input has been processed.
+ * Determines whether processing can continue, refilling the window if
+ * necessary. Requires valid stream invariants and processing limits.
+ * final must be RAIN_EOF_OFF or RAIN_EOF_ON. Once EOF is indicated,
+ * no new input may be supplied, although pending input may remain.
  *
- *  Determines whether sufficient input and output capacity exist
- *  for the next processing operation. Refills the internal window
- *  when necessary.
- *
- *  @precondition:
- *                  The stream must satisfy its state invariants.
- *                  The processing limits must be valid.
- *                  The EOF indicator must be RAIN_EOF_OFF or RAIN_EOF_ON.
- *
- *                  Once EOF has been indicated, no additional input
- *                  may be supplied.
- *
- *  @postcondition:
- *                  STREAM_PROCEED:
- *                    The window is nonempty and sufficient output
- *                    capacity is available. The minimum input
- *                    requirement is satisfied unless EOF is reached.
- *
- *                  STREAM_NEED_INPUT:
- *                    All external input has been transferred into
- *                    the window, the minimum input requirement is
- *                    unsatisfied, and EOF has not been reached.
- *
- *                  STREAM_NEED_OUTPUT:
- *                    Available output capacity is below the minimum
- *                    output requirement.
- *
- *                  STREAM_DONE:
- *                    EOF has been reached and no unprocessed input
- *                    remains in either input buffer.
+ * STREAM_PROCEED: A nonempty window and at least out_min writable bytes.
+ *                 At least in_min input bytes are available unless at EOF.
+ * STREAM_NEED_INPUT: Insufficient lookahead before EOF; avail_in is zero,
+ *                    so the external input buffer may be replaced.
+ * STREAM_NEED_OUTPUT: avail_out is below out_min; drain or replace the
+ *                     output buffer before resuming.
+ * STREAM_DONE: EOF with no pending input. Output may remain to be drained.
  */
 stream_status stream_process_state(stream_state *state, rain_eof final);
 
